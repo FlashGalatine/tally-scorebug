@@ -26,9 +26,9 @@ export function installPanelWire() {
         { id: m.id, status: 'ok', args: { ...m.args, actionName: m.action.name, queueName: 'Tally' } });
     },
     event(data) { wire.socket.receive({ event: { source: 'General', type: 'Custom' }, data }); },
-    update(header, score = 0) {
+    update(header, score = 0, leftScore = 0) {
       wire.event({ type: 'scoreboard:update', header, subheader: 'FT2',
-        player1: { name: 'Left', score: 0, fields: {} }, player2: { name: 'Right', score, fields: {} } });
+        player1: { name: 'Left', score: leftScore, fields: {} }, player2: { name: 'Right', score, fields: {} } });
     },
     ack(m, ok = true, message = '') {
       wire.event({ type: 'scoreboard:ack', rid: m.args.rid, ok, message });
@@ -94,17 +94,39 @@ export function panelSequence({ name, peer }) {
     assert(dirty() && header.value === 'Waiting' && notice(), 'Timeout lost the edit or warning');
     if (name === 'timeout') return;
   }
-  if (name === 'disconnect' || name === 'reconnected') {
+  if (name === 'stored' || name === 'stored-previous') {
+    click('p1+');
+    const score = w.commands[0];
+    w.reply(score);
+    const failure = { type: 'scoreboard:ack', rid: score.args.rid, ok: false };
+    if (name === 'stored') Object.assign(failure, { stored: true, message: 'Push failed' });
+    else failure.message = 'The change is stored but nothing was broadcast.';
+    w.event(failure);
+    w.event(failure);
+    assert(w.pushes.length === 2 && /stored/i.test(notice()), 'Missing readback or stored-score warning');
+    w.reply(w.pushes[1]);
+    w.update('Cup', 0, 1);
+    w.advance(1200);
+    assert(sent() === 'p1+' && document.getElementById('p1score').textContent === '1',
+      'Score was replayed or did not resync');
+    return;
+  }
+  let stale, oldSocket;
+  if (name === 'disconnect' || name === 'reconnected' || name === 'stale-socket') {
     edit('Unsent');
     set();
     click('p1+');
-    const lost = w.commands.shift();
+    stale = w.commands.shift();
+    oldSocket = w.socket;
     w.socket.close();
     w.advance(2000);
     w.open();
-    if (name === 'disconnect') w.ack(lost);
+    if (name === 'disconnect') w.ack(stale);
     assert(!sent() && dirty() && header.value === 'Unsent', 'Reconnect replayed a score or lost the edit');
-    if (name === 'disconnect') return;
+    if (name === 'disconnect') {
+      assert(/disconnect/i.test(notice()), 'Lost the disconnect warning');
+      return;
+    }
   }
 
   edit('Edited Title');
@@ -118,7 +140,64 @@ export function panelSequence({ name, peer }) {
     assert(dirty() && header.value === 'Edited Title' && /unavailable/.test(notice()), 'Failed Set was lost');
     return;
   }
+  if (name === 'ack-first' || name === 'update-first') {
+    set();
+    click('p1+');
+    w.reply(request);
+    if (name === 'update-first') {
+      w.update('Edited Title');
+      assert(sent() === 'header' && dirty(), 'Echo replaced the acknowledgement');
+    }
+    w.ack(request);
+    assert(sent() === 'header,p1+' && !dirty() && header.value === 'Edited Title',
+      'Success restored the prior title or released the wrong command');
+    w.update('Edited Title');
+    click('p2+');
+    w.ack(request, false, 'Stale refusal');
+    w.reply(request, 'Stale error');
+    assert(!notice() && sent() === 'header,p1+', 'Late reply settled the next command');
+    w.ack(w.commands[1]);
+    assert(sent() === 'header,p1+,p2+', 'Next command was sent more or less than once');
+    return;
+  }
+  if (name === 'late-receipt') {
+    click('p1+');
+    w.ack(request);
+    w.reply(request);
+    assert(!dirty() && header.value === 'Edited Title' && sent() === 'header,p1+', 'Late receipt broke success');
+    return;
+  }
   w.reply(request);
+  if (name === 'later-broadcast') {
+    w.update('Edited Title');
+    w.update('Changed from chat');
+    w.ack(request);
+    assert(!dirty() && header.value === 'Changed from chat', 'Success covered a newer board value');
+    return;
+  }
+  if (name === 'queued-edits') {
+    edit('Second');
+    set();
+    set();
+    w.update('Edited Title');
+    w.ack(request);
+    assert(sent() === 'header,header' && header.value === 'Second' && dirty() &&
+      w.commands[1].args.value === 'Second', 'Second Set was dropped or overwritten');
+    w.reply(w.commands[1]);
+    w.ack(request, false, 'Late');
+    w.update('Second');
+    w.ack(w.commands[1]);
+    assert(sent() === 'header,header' && !notice() && !dirty() && header.value === 'Second', 'Duplicate Set');
+    return;
+  }
+  if (name === 'edited-back') {
+    edit('Another Title');
+    edit('Edited Title');
+    w.update('Edited Title');
+    w.ack(request);
+    assert(dirty(), 'Success cleared a new edit with the same text');
+    return;
+  }
   if (name === 'newer-edit') {
     edit('Newer');
     w.update('Edited Title');
@@ -132,14 +211,37 @@ export function panelSequence({ name, peer }) {
     assert(peer.args.rid && peer.args.rid !== request.args.rid, 'Panels share a command ID');
     w.ack(peer);
   }
-  w.update('Cup', 3);
+  if (name === 'stale-socket') {
+    w.ack(stale);
+    oldSocket.receive({ event: { source: 'General', type: 'Custom' },
+      data: { type: 'scoreboard:ack', rid: request.args.rid, ok: true } });
+    oldSocket.onclose();
+  }
+  if (name === 'wrong-id') {
+    w.reply({ id: 'another-id' }, 'Someone else');
+    w.event({ type: 'scoreboard:ack', rid: request.args.rid, ok: 'false' });
+    assert(!notice(), 'Unrelated or malformed reply changed the notice');
+  }
+  if (name === 'unrelated-error') w.event({ type: 'scoreboard:error', message: 'Separate operation failed' });
+  else w.update('Cup', 3);
   const during = snap();
+  if (name === 'unrelated-error') assert(/Separate operation/.test(notice()), 'General error went unseen');
+  else assert(document.getElementById('p2score').textContent === '3', 'Live score stopped updating');
   w.ack(request, false, 'Title rejected');
   assert(during.sent === 'header' && during.title === 'Edited Title' && during.dirty &&
     sent() === 'header,p1+' && header.value === 'Edited Title' && dirty() && /Title rejected/.test(notice()),
     'Before refusal ' + JSON.stringify(during) + ', after refusal');
+  w.reply(w.commands[1]);
+  w.update('Cup', 3, 1);
+  w.ack(w.commands[1]);
+  w.advance(1200);
+  assert(sent() === 'header,p1+' && dirty() && /Title rejected/.test(notice()),
+    'The queued score ran twice or hid the refusal');
 }
 
 export const panelCases = [
   'warm', 'failed-request', 'timeout', 'disconnect', 'two-panels', 'newer-edit',
+  'fresh', 'after-timeout', 'reconnected', 'unrelated-error',
+  'stale-socket', 'wrong-id', 'ack-first', 'update-first', 'late-receipt', 'edited-back',
+  'stored', 'stored-previous', 'later-broadcast', 'queued-edits',
 ];

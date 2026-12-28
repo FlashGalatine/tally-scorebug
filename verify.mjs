@@ -367,6 +367,15 @@ async function main() {
         (await stats()).state.header === (batch ? rid : prev) &&
         seen.length === ack && (!ack || seen[0].ok === Boolean(batch)), JSON.stringify(seen));
     }
+    await fetch(BASE + '/mock/missing?name=Scoreboard%20Push&on=1');
+    const oldScore = (await stats()).state.p1score;
+    await raw.request('Scoreboard Command', { command: 'p1+', rid: 'push-failed' });
+    await fetch(BASE + '/mock/missing?name=Scoreboard%20Push&on=0');
+    await raw.request('Scoreboard Push', {});
+    const stored = answers.filter(a => a.rid === 'push-failed');
+    check('a missing Push reports the stored change and readback leaves the score alone',
+      stored.length === 1 && stored[0].ok === false && stored[0].stored === true &&
+      /stored/.test(stored[0].message) && (await stats()).state.p1score === oldScore + 1, JSON.stringify(stored));
     raw.close(); other.close();
 
     // ── 3. HTTP: SB-style serving of the shim + untouched themes ───────────────

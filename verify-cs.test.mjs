@@ -169,7 +169,11 @@ test('Scoreboard Command compiles with mscorlib alone and behaves as specified',
     [{ command: 'p1flag', value: 'florpland', rid: 'a-3' }, (r) => !r.ret && JSON.parse(r.bc[0]).ok === false && /unknown nation/.test(JSON.parse(r.bc[0]).message)],
     [{ command: 'p1name', value: 'Named', flag: 'florpland', rid: 'a-4' }, (r) => r.ret && JSON.parse(r.bc[0]).ok === true && JSON.parse(r.bc[0]).message === ''], // the name applied
     ['#pushfails=1'],
-    [{ command: 'p1+', rid: 'a-5' }, (r) => r.ret && JSON.parse(r.bc[0]).ok === false && /Scoreboard Push/.test(JSON.parse(r.bc[0]).message)],
+    [{ command: 'p1+', rid: 'a-5' }, (r) => {
+      const ack = JSON.parse(r.bc[0]);
+      return r.ret && r.g['sb.p1score'] === '2' && r.bc.length === 1 && ack.rid === 'a-5' &&
+        ack.ok === false && ack.stored === true && /Scoreboard Push/.test(ack.message);
+    }],
     ['#pushfails=0'],
     ['#throw=sb.header'],
     [{ command: 'header', value: 'boom', rid: 'a-6' }, (r) => !r.ret && r.bc.length === 2 && JSON.parse(r.bc[0]).type === 'scoreboard:error'

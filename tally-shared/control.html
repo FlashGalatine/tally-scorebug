@@ -69,6 +69,7 @@
   <div class="status"><span class="dot" id="dot"></span><span id="statusText">connecting&hellip;</span></div>
   <div class="notice" id="notice" role="status" aria-live="polite"></div>
   <div class="queuewarn" id="queueWarn" role="status" hidden></div>
+  <div class="queuewarn" id="legacyWarn" role="status" hidden>Legacy mode infers success from matching board values. Another operator can produce the same values. Upgrade Scoreboard Command and remove legacy=1.</div>
 
   <div class="card p1">
     <h2>Player 1</h2>
@@ -173,10 +174,10 @@
   // old value), and any Set click flushes ALL dirty fields in one `setmany`
   // DoAction — edit both players, click either Set, both apply.
   var TEXT_FIELDS = ['p1name', 'p2name', 'p3name', 'p4name', 'p1flag', 'p2flag', 'p3flag', 'p4flag', 'header', 'subheader'];
-  var dirty = {}; // field id → true (read it; change it only through setDirty)
+  var dirty = {}, revision = 0; // field id → edit number, including edits back to the same text
   var live = {};  // field id → the value the last broadcast carried
   function setDirty(f, on) {
-    if (on) dirty[f] = true; else delete dirty[f];
+    if (on) dirty[f] = ++revision; else delete dirty[f];
     var el = document.getElementById(f);
     if (el) el.classList.toggle('dirty', !!on);
   }
@@ -207,14 +208,15 @@
   // { type:"scoreboard:ack", rid, ok, message } broadcast: the next send waits for the
   // answer to ITS OWN command (or a fail-safe). A scoreboard:update cannot do that
   // job, because chat, another panel or an overlay connecting cause updates too.
-  // An older pasted Scoreboard Command sends no answer; until one has been seen the
-  // panel falls back to "the next scoreboard:update means it ran".
+  // Only an explicit legacy=1 permits an older action to complete a command from
+  // its expected board values. Silence or a reconnect says nothing about capability.
   // The reply is still read: an error reply means the action is missing, and its
   // queueName tells us whether the action sits in the default queue.
   var sendQueue = [], inFlight = null;
   var FAILSAFE_MS = 800;
   var SESSION = Math.random().toString(36).slice(2, 8); // keeps two panels' ids apart
-  var ackSeen = false; // this Scoreboard Command answers with scoreboard:ack
+  var legacy = q.get('legacy') === '1', lastBoard = null;
+  $('legacyWarn').hidden = !legacy;
   var stickyNote = false;
   function note(text, kind, sticky) {
     var el = $('notice');
@@ -240,12 +242,16 @@
     var args = { command: command };
     if (value !== undefined) args.value = value;
     if (extra) for (var k in extra) args[k] = extra[k];
-    if (fields) { // a second click on Set while the first is still on its way: same request, send once
-      var key = JSON.stringify(args);
-      var same = function (j) { return j && j.fields && JSON.stringify(j.args) === key; };
-      if (same(inFlight) || sendQueue.some(same)) return true;
+    var edits = {};
+    if (fields) {
+      Object.keys(fields).forEach(function (f) { edits[f] = dirty[f]; });
+      // Deduplicate a double click, but allow a new edit with the same value.
+      var last = sendQueue[sendQueue.length - 1] || inFlight;
+      if (last && last.fields && JSON.stringify(last.args) === JSON.stringify(args) &&
+          JSON.stringify(last.edits) === JSON.stringify(edits)) return true;
     }
-    sendQueue.push({ args: args, fields: fields || null });
+    if (!stickyNote && !inFlight) note('');
+    sendQueue.push({ args: args, fields: fields || null, edits: edits });
     pump();
     return true;
   }
@@ -255,36 +261,69 @@
     job.id = String(++id);
     job.rid = SESSION + '-' + job.id;
     job.replied = false;
+    job.before = lastBoard;
+    job.echoed = {};
     inFlight = job;
     var args = { rid: job.rid };
     for (var k in job.args) args[k] = job.args[k];
     ws.send(JSON.stringify({ request: 'DoAction', id: job.id, action: { name: CMD_ACTION }, args: args }));
     job.timer = setTimeout(function () { finish(job, 'timeout'); }, FAILSAFE_MS);
   }
+  function submitted(job, f) {
+    return /flag$/.test(f) ? window.Nations.resolveFlag(job.fields[f]) : job.fields[f].trim();
+  }
+  function legacyMatch(job, board) {
+    if (!job.replied) return false;
+    if (job.fields) return Object.keys(job.fields).every(function (f) {
+      return (f[0] !== 'p' || board['player' + f[1]]) && live[f] === submitted(job, f);
+    });
+    var cmd = job.args.command, before = job.before;
+    if (cmd === 'teams') return (board.teams || 2) === Number(job.args.value);
+    if (cmd === 'reset') return [1, 2, 3, 4].every(function (n) {
+      return n > (board.teams || 2) || (board['player' + n] && board['player' + n].score === 0);
+    });
+    if (!before) return false;
+    if (cmd === 'swap') return [1, 2].every(function (n) {
+      var a = before['player' + (3 - n)], b = board['player' + n];
+      return a && b && a.score === b.score && (a.fields || {}).flag === (b.fields || {}).flag &&
+        (a.name === b.name || (a.name === 'Player ' + (3 - n) && b.name === 'Player ' + n));
+    });
+    if (!/^p[1-4][+-]$/.test(cmd)) return false;
+    var slot = 'player' + cmd[1];
+    return before[slot] && board[slot] && board[slot].score ===
+      Math.max(0, Math.min(99, before[slot].score + (cmd[2] === '+' ? 1 : -1)));
+  }
+  function requestState(reason) {
+    if (!ws || ws.readyState !== 1) return;
+    syncId = String(++id);
+    ws.send(JSON.stringify({ request: 'DoAction', id: syncId, action: { name: SYNC_ACTION }, args: { reason: reason } }));
+  }
   function finish(job, how, detail) {
     if (inFlight !== job) return;
     clearTimeout(job.timer);
     inFlight = null;
     if (how === 'ok') {
-      // The command ran. Each field that still holds what was sent stops being an
-      // unsent edit and shows the live value (a typed "uk" becomes the flag).
+      // Push may arrive after the ack. Never restore the pre-command board
+      // over the submitted value. The next update refreshes clean fields.
       if (job.fields) Object.keys(job.fields).forEach(function (f) {
-        if ($(f).value !== job.fields[f]) return; // edited again meanwhile: keep it
+        if (!dirty[f] || dirty[f] !== job.edits[f] || $(f).value !== job.fields[f]) return;
         setDirty(f, false);
         delete manualEdits[f];
-        $(f).value = (live[f] == null ? '' : live[f]);
+        $(f).value = job.echoed[f] ? live[f] : submitted(job, f);
         if (/^p[1-4]flag$/.test(f)) updatePreview(f.slice(0, 2));
       });
-      if (!stickyNote) note('');
+    } else if (how === 'stored') {
+      note('Change stored, but Scoreboard Push failed. Check the score before sending again. ' + (detail || ''), 'err', true);
+      requestState('stored-change');
     } else if (how === 'error') {
       detail = String(detail || 'the command failed').trim();
       if (!/[.!?]$/.test(detail)) detail += '.';
-      note('Streamer.bot: ' + detail + (job.fields ? ' Your edits are kept.' : ''), 'err');
+      note('Streamer.bot: ' + detail + (job.fields ? ' Your edits are kept.' : ''), 'err', !!job.fields);
     } else {
-      ackSeen = false; // no answer came: do not insist on one for the next command
-      note('No update came back for \u201c' + job.args.command + '\u201d.' +
-        (job.args.command === 'setmany' ? ' If Scoreboard Command is an older copy, re-paste actions/scoreboard-command.cs.' : ' Check Streamer.bot \u2192 Logs.') +
-        (job.fields ? ' Your edits are kept.' : ''), 'err');
+      note('No confirmation for \u201c' + job.args.command + '\u201d. Check the board and Streamer.bot logs. ' +
+        'For an older Scoreboard Command, re-paste actions/scoreboard-command.cs.' +
+        (job.fields ? ' Your edits are kept.' : '') +
+        (job.warning ? ' Streamer.bot also reported: ' + job.warning : ''), 'err', !!job.fields);
     }
     pump();
   }
@@ -293,6 +332,10 @@
   // name Set then sent that stale flag.
   function reflect(elId, val) {
     live[elId] = (val == null ? '' : val);
+    // After the submitted value appears, prefer any subsequent live change
+    // (for example from chat) when the acknowledgement finally arrives.
+    if (inFlight && inFlight.fields && elId in inFlight.fields && live[elId] === submitted(inFlight, elId))
+      inFlight.echoed[elId] = true;
     var el = $(elId);
     if (el && !dirty[elId]) el.value = live[elId];
   }
@@ -303,6 +346,7 @@
   }
   function onState(d) {
     if (!d) return;
+    lastBoard = d;
     for (var i = 1; i <= 4; i++) {
       var p = d['player' + i];
       if (!p) continue;
@@ -596,28 +640,28 @@
 
   // ── Streamer.bot connection ──────────────────────────────────────────────────
   function connect() {
-    ws = new WebSocket(WS_URL);
-    ws.onopen = function () {
+    var socket = ws = new WebSocket(WS_URL);
+    socket.onopen = function () {
+      if (ws !== socket) return;
       delay = 1500; setStatus(true, 'connected · ' + WS_URL);
-      ackSeen = false;
       ws.send(JSON.stringify({ request: 'Subscribe', id: String(++id), events: { general: ['Custom'] } }));
-      note('');
       setTimeout(function () {
-        if (!ws || ws.readyState !== 1) return;
-        syncId = String(++id);
-        ws.send(JSON.stringify({ request: 'DoAction', id: syncId, action: { name: SYNC_ACTION }, args: { reason: 'control-connect' } }));
+        if (ws === socket) requestState('control-connect');
       }, 150);
     };
-    ws.onmessage = function (ev) {
+    socket.onmessage = function (ev) {
+      if (ws !== socket) return;
       var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
       if (m && m.id && !m.event) { // a reply to one of our requests
         var failed = m.status && m.status !== 'ok';
         var why = (m.error && String(m.error)) || 'the request failed.';
         if (inFlight && m.id === inFlight.id) {
           if (failed) finish(inFlight, 'error', why);
-          else { inFlight.replied = true; sawQueue(CMD_ACTION, m.args && m.args.queueName); }
+          else if (m.status === 'ok') { inFlight.replied = true; sawQueue(CMD_ACTION, m.args && m.args.queueName); }
         } else if (m.id === syncId) {
-          if (failed) note('Streamer.bot: ' + why + ' The panel cannot read the scoreboard.', 'err');
+          syncId = null;
+          if (failed) note(($('notice').textContent ? $('notice').textContent + ' ' : '') +
+            'Streamer.bot: ' + why + ' The panel cannot read the scoreboard.', 'err', stickyNote);
           else sawQueue(SYNC_ACTION, m.args && m.args.queueName);
         }
         return;
@@ -626,29 +670,31 @@
         var dd = m.data; if (typeof dd === 'string') { try { dd = JSON.parse(dd); } catch (e) {} }
         if (dd && dd.type === 'scoreboard:update') {
           onState(dd);
-          // Fallback for a Scoreboard Command that sends no answer (see Sending).
-          if (inFlight && inFlight.replied && !ackSeen) finish(inFlight, 'ok');
+          if (legacy && inFlight && legacyMatch(inFlight, dd)) finish(inFlight, 'ok');
         } else if (dd && dd.type === 'scoreboard:ack') {
-          ackSeen = true;
-          if (inFlight && dd.rid === inFlight.rid) finish(inFlight, dd.ok ? 'ok' : 'error', dd.message);
+          if (!inFlight || dd.rid !== inFlight.rid || typeof dd.ok !== 'boolean') return;
+          // Version 1.0.36 sent this exact diagnostic before the stored flag existed.
+          var stored = dd.stored === true || /The change is stored but nothing was broadcast\.$/.test(dd.message);
+          finish(inFlight, dd.ok ? 'ok' : stored ? 'stored' : 'error', dd.message);
         } else if (dd && dd.type === 'scoreboard:error') {
-          // Either action can send this. With a command in flight it is that command's
-          // failure: settle it now, or the fail-safe would replace the reason with
-          // "No update came back" a moment later.
+          // Either action can send this. Show it without settling any request.
           var why2 = dd.message || 'an action failed; see Streamer.bot \u2192 Logs';
-          if (inFlight) finish(inFlight, 'error', why2);
-          else note('Streamer.bot action failed: ' + why2, 'err');
+          if (inFlight) inFlight.warning = why2;
+          note('Streamer.bot action failed: ' + why2, 'err');
         }
       }
     };
-    ws.onclose = function () {
+    socket.onclose = function () {
+      if (ws !== socket) return;
+      ws = null; syncId = null; lastBoard = null;
       // Nothing queued is replayed after a reconnect: a stale command could undo a
       // newer change. Unsent edits stay in their boxes, still marked.
+      if (inFlight || sendQueue.length) note('Disconnected before confirmation. Check the board. Queued commands were discarded and your edits are kept.', 'err', true);
       sendQueue.length = 0;
       if (inFlight) { clearTimeout(inFlight.timer); inFlight = null; }
       setStatus(false, 'disconnected · retrying'); setTimeout(connect, delay); delay = Math.min(delay * 1.5, 10000);
     };
-    ws.onerror = function () {};
+    socket.onerror = function () {};
   }
 
   // ── Controls ────────────────────────────────────────────────────────────────

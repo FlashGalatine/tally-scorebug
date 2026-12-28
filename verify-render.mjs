@@ -711,8 +711,20 @@ async function verifySendQueue(browser) {
   const st3 = await mockUntil((st) => st.header === 'Typed Title');
   check('…so one more Set applies it once the action is back', st3.header === 'Typed Title' && await waitFor(() => !document.getElementById('header').classList.contains('dirty') && document.getElementById('notice').textContent === ''), await notice());
 
+  // No silent downgrade, even if the board happens to match.
+  await fresh();
+  await mock('/mock/capabilities?setmany=1&ack=0');
+  await p.fill('#header', 'Quiet');
+  await p.click('button[data-set="header"]');
+  check('a matching update alone times out and explains how to upgrade',
+    (await mockUntil(st => st.header === 'Quiet')).header === 'Quiet' &&
+    await waitFor(() => /re-paste/.test(document.getElementById('notice').textContent)) &&
+    await isDirty('header') && await p.inputValue('#header') === 'Quiet', await notice());
+
   // The intermediate action supports batches without command acknowledgements.
   await fresh('&legacy=1');
+  check('legacy mode warns about uncertain confirmation', await p.isVisible('#legacyWarn') &&
+    /legacy/i.test(await p.textContent('#legacyWarn')));
   await mock('/mock/capabilities?setmany=1&ack=0');
   await p.fill('#p1name', 'Legacy Left');
   await p.fill('#p2name', 'Legacy Right');
@@ -724,14 +736,43 @@ async function verifySendQueue(browser) {
 
   // An older pasted Scoreboard Command that does not know setmany: nothing comes back.
   await fresh('&legacy=1'); await mock('/mock/oldcs?on=1');
+  await p.fill('#header', 'Old single');
+  await p.click('button[data-set="header"]');
+  check('explicit legacy mode keeps single edits working before setmany',
+    (await mockUntil(st => st.header === 'Old single')).header === 'Old single' &&
+    await waitFor(() => !document.querySelector('#header.dirty')));
+  await p.evaluate(() => {
+    for (const cmd of ['p1+', 'p1-', 'swap', 'reset']) document.querySelector('[data-cmd="' + cmd + '"]').click();
+    document.querySelector('[data-teams="3"]').click();
+    document.querySelector('[data-teams="2"]').click();
+    document.querySelector('[data-cmd="p2+"]').click();
+  });
+  const buttons = await mockUntil(st => st.p2score === 1);
+  check('legacy buttons advance only once each through scores, swap, reset and team changes',
+    buttons.p1score === 0 && buttons.p2score === 1 && buttons.p2name === 'Left' && buttons.teams === 2 &&
+    (await cmds()).map(a => a.command).join(',') === 'header,p1+,p1-,swap,reset,teams,teams,p2+' &&
+    !await notice(), await notice());
   await p.fill('#p1name', 'New Left');
   await p.fill('#p2name', 'New Right');
   await p.click('button[data-set="p1name"]');
+  await mock('/mock/cmd?command=p2%2B');
   check('an older Scoreboard Command (no setmany) is reported, with what to do',
     await waitFor(() => /re-paste/.test(document.getElementById('notice').textContent)), await notice());
   check('…and both edits stay in their boxes, still marked',
     await p.inputValue('#p1name') === 'New Left' && await p.inputValue('#p2name') === 'New Right' && await isDirty('p1name') && await isDirty('p2name'));
   await mock('/mock/oldcs?on=0');
+
+  // A stored score whose Push failed needs a readback, never another increment.
+  await fresh();
+  await mock('/mock/missing?name=Scoreboard%20Push&on=1');
+  await p.click('button[data-cmd="p1+"]');
+  const failedPush = await waitFor(() => /stored/i.test(document.getElementById('notice').textContent) &&
+    /cannot read/i.test(document.getElementById('notice').textContent));
+  await mock('/mock/missing?name=Scoreboard%20Push&on=0');
+  const sentAfterPush = await p.evaluate(() => window.__sent.map(m => m.action?.name));
+  check('a failed readback retains the stored-score warning and runs exactly one increment',
+    failedPush && sentAfterPush.join(',') === 'Scoreboard Command,Scoreboard Push' &&
+    (await mock('/mock/stats')).state.p1score === 1, await notice());
 
   // A scoreboard:error broadcast is shown.
   await fresh();
