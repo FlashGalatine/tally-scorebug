@@ -10,6 +10,8 @@ traceability.
 
 ## [Unreleased]
 
+## [1.0.52] — 2026-12-28
+
 ### Fixed
 
 - The control panel matches each result to its command, including after reconnect
