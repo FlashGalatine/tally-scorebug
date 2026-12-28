@@ -411,11 +411,13 @@ function runAction(name, args, bled, delayed) {
     runLog.push({ action: name, token: resolveCommand(args).token, bled: !!bled });
     // The C# returns false before the push on a rejected command: no broadcast at all.
     const ok = applyCommand(args);
-    if (ok) broadcast();
+    const stored = ok && missingActions.has('Scoreboard Push');
+    if (ok && !stored) broadcast();
     // The answer the control panel waits for (an older pasted action sends none).
     if (args && args.rid != null && sendsAck) {
-      const ack = customEvent({ type: 'scoreboard:ack', rid: String(args.rid), ok, message: ok ? '' : 'the mock rejected that command' });
-      for (const ws of clients) { if (ws.subscribedCustom) { try { ws.send(ack); } catch {} } }
+      const result = stored ? { ok: false, stored: true, message: 'Scoreboard Push failed. The change is stored but nothing was broadcast.' }
+        : { ok, message: ok ? '' : 'the mock rejected that command' };
+      sendCustom({ type: 'scoreboard:ack', rid: String(args.rid), ...result });
     }
   } else {
     runLog.push({ action: name, bled: !!bled });

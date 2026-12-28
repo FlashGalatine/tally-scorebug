@@ -214,23 +214,30 @@ type to filter, ↓ on an empty box to browse, ↑/↓ + Enter or click to pick,
 flag fields with alias resolution + live preview, score buttons,
 titles, reset/swap, and a **Teams** selector (the Player 3/4 cards appear when you
 pick 3 or 4). It drives the same `Scoreboard Command` over SB's WebSocket and
-reflects changes from chat and the deck. Edited-but-unset fields are
-protected from that live reflection and shown with a yellow edge, and **any Set click
-applies every edited field at once** (one batched `setmany` message) — so you can type both
-players' names and click a single Set. **Esc** in an edited box throws the edit away and
-puts the live value back. Edits left in a Player 3/4 card are dropped when that card is
-hidden.
+reflects changes from chat and the deck. A yellow edge marks an unconfirmed edit.
+**Set** sends all new edits together, so you can type both names and click once.
+A later Set skips edits already in flight or queued. **Esc** discards the current
+draft and restores the live value. It cannot recall a command already sent.
+Hiding a Player 3 or 4 card drops any edits for that card still waiting to send.
 
 The panel normally sends one command at a time. The status line reports a missing
 action, a rejected edit or a disconnected panel. A yellow box warns when either
 action uses Streamer.bot's Default queue (setup step 3).
 
-**Known issue in 1.0.36.** On the first Set after connecting or after a timeout,
-another scoreboard update can clear the edit and send the next command too soon.
-An error from another operation can also release a waiting command. Check the
-displayed result before making a dependent change. If a score change is uncertain,
-check the current score before pressing the button again. See the
-[remediation plan](docs/REMEDIATION-PLAN.md) for the reproduction and proposed fixes.
+**Upgrading the panel.** Re-paste and compile [Scoreboard Command](actions/scoreboard-command.cs),
+then refresh the dock. Push is unchanged. A queue receipt means Streamer.bot accepted
+the request. The panel waits for the action to answer its command ID (`rid`) before
+clearing a submitted edit. Rejected and newer edits stay marked. If Command
+saved a change but Push failed, the panel clears the saved edits, warns you and
+requests the board again. Disconnecting discards queued commands. Check the
+board before repeating any uncertain score.
+
+**Older installations.** The 1.0.36 Command already answers by ID. For a
+pre-acknowledgement Command only, add `?legacy=1` to the dock URL (or
+`&legacy=1` after existing parameters). This temporary mode uses a queue receipt
+and matching board values. Another operator can produce the same values. Very
+old actions cannot save multiple fields together. Re-paste and compile the
+current Command and remove the parameter to restore reliable confirmation.
 
 **Which URL to paste.** The bracket's own page. On start.gg use the **event** URL
 (`…/tournament/<t>/event/<e>`); a tournament URL works only when the tournament has a
@@ -245,14 +252,20 @@ player who has no flag clears the flag box. Setting a name sends the flag box wi
 same message* whenever the flag box was filled or edited, so one click applies both. A name
 you type that is not in the roster leaves the flag alone: set or clear the flag yourself.
 
+The dock shows the saved name after Set, including the 64 UTF-16 unit limit.
+Import takes priority over an earlier Reload. If a roster read fails, the panel
+clears its suggestions and disables opponent lookup. Fix the mapping or file,
+then click **Reload** to try again.
+
 **Optional opponent autofill (start.gg, 2 teams).** Re-import your start.gg roster,
 then enable **Auto-fill opponent from start.gg (2 teams)** in the Roster card
 (off by default). Picking or typing an exact imported player name in either slot
 looks up current sets and stages the opposing name and flag. An in-progress set
 takes priority; otherwise there must be exactly one upcoming matchup. Unknown
 opponents, byes, completed sets, duplicate player names, and ambiguous matchups
-leave the opposing fields alone with a status message. Unsaved manual opposing
-edits are protected. Review the fields, then click **Set** to apply both players
+leave the live opponent in place with a status message. Selecting another
+entrant or reloading the roster discards the previous suggestion while preserving
+manual edits. Review the fields, then click **Set** to apply both players
 together. Scores stay unchanged. The option is disabled for 3- and 4-team layouts
 and other roster sources. Older roster files need re-importing to include IDs.
 
@@ -355,10 +368,13 @@ updates and timeouts in a controlled order without connecting to Streamer.bot.
   Move `Scoreboard Push` and `Scoreboard Command` into one blocking queue (setup step 3).
   SB → Logs shows the tell: two `[Scoreboard Command] token=…` lines with the same token
   where you sent two different commands.
-- **Control panel shows "No update came back for …"** → the command was sent but the
-  scoreboard never answered. For `setmany`, the pasted `Scoreboard Command` is an older
-  copy: re-paste [`actions/scoreboard-command.cs`](actions/scoreboard-command.cs). Otherwise
-  check SB → Logs for a `[Scoreboard Command]` warning. Your edits stay in their boxes.
+- **"No confirmation"** means the panel timed out after 800 ms. Check the board
+  and SB → Logs. An older action may need the upgrade above. A timeout leaves
+  edits in their boxes and never enables legacy mode automatically.
+- **"Change stored"** means Command saved the change but failed to run Push.
+  The panel asks for a fresh board once. Check that `Scoreboard Push` is enabled,
+  compiled and named exactly as shown, then refresh the dock and widget.
+  Repeating a score command could add a second point.
 - **Control panel shows "The action '…' was not found"** → the action is not imported,
   or its name differs from `Scoreboard Command` / `Scoreboard Push` exactly.
 - **Control panel: clicking Set on a name snaps the box back to the old name** (while the

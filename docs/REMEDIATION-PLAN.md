@@ -1,8 +1,8 @@
 # Tally remediation plan
 
-Reviewed 28 December 2026 against [Tally 1.0.36](../CHANGELOG.md) at `9bf706c`. The December findings below are open. Sprints 11–12 cover Tally, 13–14 cover NFC StreamKit and 15 covers off-stream verification.
+Reviewed 28 December 2026 against [Tally 1.0.36](../CHANGELOG.md) at `9bf706c`. Sprints 11–12 cover Tally, 13–14 cover NFC StreamKit and 15 covers off-stream verification.
 
-**Before tournament use, fix command confirmation in Tally and verify the generated NFC StreamKit dock separately.** A title edit can disappear and the next score command can be sent before the title command finishes. A blocking action queue protects Streamer.bot from overlapping runs. The panel also needs to know which command a message answers.
+**Sprints 11 and 12 are implemented in this branch.** The December evidence describes the original failures. Verify the generated NFC StreamKit dock separately before tournament use. A blocking action queue protects Streamer.bot from overlapping runs. The panel also needs to know which command a message answers.
 
 ## What shipped in November
 
@@ -68,6 +68,8 @@ The mock's `oldCs` switch disables both `setmany` and acknowledgements. The olde
 **Exit check.** Capture the failing sequences at `9bf706c` and keep the prior-success and failed-request controls green. Land the harness with passing controls. Carry the failing assertions into Sprint 12 with their fixes. Preserve real roster files and isolate every test socket.
 
 ### Sprint 12 · Match replies to commands (TAL-05, TAL-22)
+
+**Implemented.** The default panel waits for a matching command ID. Only explicit `legacy=1` permits a queue receipt followed by matching board values. A negative acknowledgement with `stored: true` triggers one Push for readback. The panel also recognizes the 1.0.36 stored-change diagnostic. Re-paste and compile Command and refresh the dock. Push is unchanged.
 
 - Treat a successful queue reply as receipt only. A failed request for the matching `id` can fail immediately. For modern actions, only the matching `scoreboard:ack` can confirm execution. An unrelated update can refresh other fields. A general error can be visible without ending a pending Set.
 - Establish legacy compatibility explicitly. Use an explicit compatibility setting or a positive capability signal. A fresh socket, a timeout or another panel's reply cannot identify an older action. Keep pre-acknowledgement installations usable for the transition, test them with and without `setmany`, and show how to upgrade when a result cannot be confirmed.

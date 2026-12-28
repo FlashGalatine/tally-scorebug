@@ -98,11 +98,14 @@ public class CPHInline
         // waits for { type:"scoreboard:ack", rid, ok, message } before it sends the next.
         // A scoreboard:update alone cannot tell it whose command ran (chat and other
         // panels cause updates too), and a rejected command sends no update at all.
-        // Chat and Stream Deck send no rid and get no answer.
+        // A failed Push after a write sets stored:true so a panel can read back
+        // the saved state without replaying the command. Chat and Stream Deck
+        // send no rid and get no answer.
         string rid = Arg("rid", null);
         if (rid != null)
             CPH.WebsocketBroadcastJson("{\"type\":\"scoreboard:ack\",\"rid\":" + JsonStr(rid)
                 + ",\"ok\":" + (ok && !pushFailed ? "true" : "false")
+                + (pushFailed ? ",\"stored\":true" : "")
                 + ",\"message\":" + JsonStr(ok && !pushFailed ? "" : (problem ?? "The command was rejected; see Streamer.bot's log.")) + "}");
         return ok;
     }

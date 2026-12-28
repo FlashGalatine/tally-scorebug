@@ -10,6 +10,21 @@ traceability.
 
 ## [Unreleased]
 
+## [1.0.52] — 2026-12-28
+
+### Fixed
+
+- The control panel matches each result to its command, including after reconnect
+  or timeout. A separate update or error cannot clear a waiting edit. Newer edits
+  survive, and queued commands are discarded when the connection drops.
+- A failed Push after a saved change now produces an acknowledgement with
+  `ok: false` and `stored: true`. The panel asks for state once and never
+  replays the increment. Chat and Stream Deck calls without a request ID are unchanged.
+
+**Upgrade** by re-pasting and compiling `actions/scoreboard-command.cs` and refreshing
+the dock. The panel recognizes the 1.0.36 stored-change message during upgrades.
+For actions older than 1.0.36, see [temporary legacy mode](README.md#the-control-panel).
+
 ## [1.0.50] — 2026-12-28
 
 ### Added
