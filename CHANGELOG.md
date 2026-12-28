@@ -10,6 +10,15 @@ traceability.
 
 ## [Unreleased]
 
+### Documentation
+
+- Added an [installation and recovery checklist](docs/INSTALL-CHECK.md) and
+  verified two off-stream upgrades, including helper startup, saved queues,
+  roster reloads, reconnects and restoration of the original board in OBS.
+- The Tally runtime matches 1.0.52. Existing 1.0.52 installations need no
+  new action code. If a kit supplies the dock or widget, refresh its generated
+  pages after updating the kit.
+
 ## [1.0.52] — 2026-12-28
 
 ### Fixed

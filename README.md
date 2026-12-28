@@ -274,6 +274,9 @@ of three ways, no terminal required:
   [`actions/streamerbot-roster-helper.cs`](actions/streamerbot-roster-helper.cs) — edit
   `BUNDLE`, add **`System.dll`** in the C# editor's **References** tab (required — see the
   file header), Compile, and give it your SB's application-started trigger.
+  After a restart, wait for **Streamer.bot Started** and the Roster Helper log
+  entry before testing Import. The dock can connect before this trigger fires.
+  Check `GET /health` on the helper port for the selected version and API 2.
 - **Double-click** [`start-roster-helper.bat`](start-roster-helper.bat).
 - **Terminal:** `npm run roster` (alias for `node roster-helper.mjs`).
 
