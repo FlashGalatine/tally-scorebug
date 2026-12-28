@@ -214,20 +214,23 @@ type to filter, ↓ on an empty box to browse, ↑/↓ + Enter or click to pick,
 flag fields with alias resolution + live preview, score buttons,
 titles, reset/swap, and a **Teams** selector (the Player 3/4 cards appear when you
 pick 3 or 4). It drives the same `Scoreboard Command` over SB's WebSocket and
-live-reflects state, so it never fights chat or the deck. Edited-but-unset fields are
+reflects changes from chat and the deck. Edited-but-unset fields are
 protected from that live reflection and shown with a yellow edge, and **any Set click
 applies every edited field at once** (one batched `setmany` message) — so you can type both
 players' names and click a single Set. **Esc** in an edited box throws the edit away and
 puts the live value back. Edits left in a Player 3/4 card are dropped when that card is
 hidden.
 
-The panel sends one command at a time and waits for the scoreboard to confirm it before
-sending the next, so quick clicks cannot overtake each other. An edit keeps its yellow edge
-until its Set is confirmed. A line under the connection status says when something went
-wrong and the edit was kept: the action is missing in Streamer.bot, an older
-`Scoreboard Command` did not understand the request, a nation was not recognised, or the
-panel is disconnected. A yellow box appears while either action is still in Streamer.bot's
-Default queue (setup step 3).
+The panel normally sends one command at a time. The status line reports a missing
+action, a rejected edit or a disconnected panel. A yellow box warns when either
+action uses Streamer.bot's Default queue (setup step 3).
+
+**Known issue in 1.0.36.** On the first Set after connecting or after a timeout,
+another scoreboard update can clear the edit and send the next command too soon.
+An error from another operation can also release a waiting command. Check the
+displayed result before making a dependent change. If a score change is uncertain,
+check the current score before pressing the button again. See the
+[remediation plan](docs/REMEDIATION-PLAN.md) for the reproduction and proposed fixes.
 
 **Which URL to paste.** The bracket's own page. On start.gg use the **event** URL
 (`…/tournament/<t>/event/<e>`); a tournament URL works only when the tournament has a
