@@ -10,6 +10,8 @@ traceability.
 
 ## [Unreleased]
 
+## [1.0.55] — 2026-12-28
+
 ### Documentation
 
 - Added an [installation and recovery checklist](docs/INSTALL-CHECK.md) and
