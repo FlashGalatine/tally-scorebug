@@ -10,6 +10,13 @@ traceability.
 
 ## [Unreleased]
 
+### Added
+
+- Independent batch and acknowledgement switches in the development mock, including
+  the older batch-capable action that sends no answer. Browser tests now exercise
+  ordered messages from two panels, timeouts, rejected requests and reconnects.
+  This test release requires no overlay or Streamer.bot changes.
+
 ## [1.0.36] — 2026-11-18
 
 Fixes from the review of the 1.0.16 to 1.0.34 pull requests. **Re-paste

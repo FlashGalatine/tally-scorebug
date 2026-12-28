@@ -349,6 +349,24 @@ async function main() {
     await fetch(`${BASE}/mock/bleed?on=0`);
     const badPath = await fetch(`${BASE}/%E0%A4%A`);
     check('a malformed percent-escape in a path gets a 400, and the mock stays up', badPath.status === 400 && (await fetch(`${BASE}/mock/stats`)).status === 200);
+    // Some installed Commands understand batches but predate acknowledgements.
+    // Use a second action's reply as a barrier on the same ordered connection.
+    const answers = [];
+    raw.ws.on('message', (data) => {
+      const m = JSON.parse(data.toString());
+      if (m.data?.type === 'scoreboard:ack') answers.push(m.data);
+    });
+    for (const [batch, ack] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+      const rid = 'batch-' + batch + '-' + ack;
+      await fetch(BASE + '/mock/capabilities?setmany=' + batch + '&ack=' + ack);
+      const prev = (await stats()).state.header;
+      await raw.request('Scoreboard Command', { command: 'setmany', header: rid, rid });
+      await raw.request('Scoreboard Push', {});
+      const seen = answers.filter(a => a.rid === rid);
+      check('installed Command with setmany=' + batch + ', acknowledgement=' + ack,
+        (await stats()).state.header === (batch ? rid : prev) &&
+        seen.length === ack && (!ack || seen[0].ok === Boolean(batch)), JSON.stringify(seen));
+    }
     raw.close(); other.close();
 
     // ── 3. HTTP: SB-style serving of the shim + untouched themes ───────────────

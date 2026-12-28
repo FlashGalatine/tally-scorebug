@@ -322,12 +322,18 @@ manual overrides, and late lookup responses.
 
 The mock answers the way Streamer.bot 1.0.7 was measured to: an unknown action name gets
 the "was not found" error reply, a known one gets an `ok` reply at once that echoes its
-arguments and names its queue, a rejected command broadcasts nothing, and numbers parse
+arguments and names its queue, a rejected command sends no board update, and numbers parse
 as the C# parses them. By default it behaves like a blocking queue. `GET /mock/bleed?on=1`
 (or `MOCK_ARG_BLEED=1`) switches it to the default-queue behaviour, where same-action
 requests that arrive together all run with the last one's arguments;
 `GET /mock/stats` shows the runs it has made. The suites and `npm run shots` never write
 `tally-shared/roster.json`, so they are safe to run beside an imported roster.
+
+Use `GET /mock/capabilities?setmany=1&ack=0` to model a Command that understands
+batches but sends no acknowledgements. Each switch accepts 0 or 1 independently.
+`GET /mock/oldcs?on=1` disables both, and `?on=0` restores both. The render suite
+also uses [scripted browser messages](tools/panel-sequences.mjs) to deliver replies,
+updates and timeouts in a controlled order without connecting to Streamer.bot.
 
 ## Troubleshooting
 
