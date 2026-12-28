@@ -96,6 +96,8 @@ In StreamKit, make the HTTP dock read the roster the helper writes. Keep the ups
 
 ### Sprint 15 · Verify installation and recovery (TAL-25)
 
+**In progress.** The [installation checklist and verification record](INSTALL-CHECK.md) cover a fresh archive, the real helper and an isolated Streamer.bot 1.0.7 instance. Both actions ran and state survived a cold restart. The selected live installation still needs an off-stream upgrade, restart, OBS verification and restoration.
+
 Treat the checkout, generated pages, saved actions and running applications as separate checks. A saved action can be older than the files on disk. A matching source alone does not demonstrate compilation.
 
 - Before changes, identify the active profile, dock URL, widget file and helper location. Back up the actions, bindings, current scores, roster, helper settings and OBS source settings. Keep machine-specific launcher paths. Record which files each installation actually needs.
