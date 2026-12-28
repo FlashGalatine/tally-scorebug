@@ -17,6 +17,7 @@ import { spawn } from 'node:child_process';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
+import { installPanelWire, panelCases, panelSequence } from './tools/panel-sequences.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const HTTP_PORT = Number(process.env.SB_HTTP_PORT) || 7476;
@@ -301,6 +302,7 @@ async function main() {
     await verifyOpponentAutofill(browser);
     await verifyFlagBox(browser);
     await verifySendQueue(browser);
+    await verifyMessageOrder(browser);
     await verifyImport(browser);
     await verifyOffline(browser);
 
@@ -607,6 +609,31 @@ async function verifyFlagBox(browser) {
   check('flag-box flow raises no browser script errors', errors.length === 0, errors.join('; '));
 }
 
+// The actual UI runs against a controlled socket. A second tab provides a real
+// foreign command ID, so matching just the WebSocket id would fail this case.
+async function verifyMessageOrder(browser) {
+  const open = async () => {
+    const page = await browser.newPage({ serviceWorkers: 'block' });
+    await page.routeWebSocket(/.*/, socket => socket.close());
+    await page.addInitScript(installPanelWire);
+    page.on('pageerror', err => check('panel fixture script error', false, err.message));
+    await page.goto(BASE + '/tally-shared/control.html');
+    return page;
+  };
+  const second = await open();
+  const peer = await second.evaluate(panelSequence, { name: 'peer' });
+  for (const name of panelCases) {
+    const page = await open();
+    try {
+      await page.evaluate(panelSequence, { name, peer });
+      check('panel messages: ' + name, true);
+    } catch (e) {
+      check('panel messages: ' + name, false, e.message);
+    } finally { await page.close(); }
+  }
+  await second.close();
+}
+
 // Sprint 3: one send in flight, replies read, failures shown (TAL-05, page half of TAL-09).
 async function verifySendQueue(browser) {
   console.log('\n  send queue and failure display');
@@ -627,13 +654,13 @@ async function verifySendQueue(browser) {
   const waitFor = (fn, arg) => p.waitForFunction(fn, arg, { timeout: 4000 }).then(() => true).catch(() => false);
   const isDirty = (id) => p.evaluate((i) => document.getElementById(i).classList.contains('dirty'), id);
   const notice = () => p.textContent('#notice');
-  async function fresh() {
+  async function fresh(suffix = '') {
     await mock('/mock/bleed?on=0'); await mock('/mock/oldcs?on=0'); await mock('/mock/throw?on=0'); await mock('/mock/slow?ms=0');
     await mock('/mock/missing?name=Scoreboard%20Command&on=0');
     await mock('/mock/cmd?command=teams&value=2');
     await mock('/mock/cmd?command=setmany&p1name=Left&p1flag=none&p2name=Right&p2flag=none&header=Cup&subheader=FT2');
     await mock('/mock/cmd?command=reset');
-    await p.goto(`${BASE}/tally-shared/control.html?sbport=${WS_PORT}`);
+    await p.goto(`${BASE}/tally-shared/control.html?sbport=${WS_PORT}${suffix}`);
     await p.waitForFunction(() => document.getElementById('p1name').value === 'Left' && document.getElementById('dot').classList.contains('on'));
     await clearSent();
   }
@@ -684,8 +711,19 @@ async function verifySendQueue(browser) {
   const st3 = await mockUntil((st) => st.header === 'Typed Title');
   check('…so one more Set applies it once the action is back', st3.header === 'Typed Title' && await waitFor(() => !document.getElementById('header').classList.contains('dirty') && document.getElementById('notice').textContent === ''), await notice());
 
+  // The intermediate action supports batches without command acknowledgements.
+  await fresh('&legacy=1');
+  await mock('/mock/capabilities?setmany=1&ack=0');
+  await p.fill('#p1name', 'Legacy Left');
+  await p.fill('#p2name', 'Legacy Right');
+  await p.click('button[data-set="p1name"]');
+  const legacy = await mockUntil(st => st.p1name === 'Legacy Left' && st.p2name === 'Legacy Right');
+  check('a batch works with an older action that sends no acknowledgements',
+    legacy.p1name === 'Legacy Left' && legacy.p2name === 'Legacy Right' &&
+    await waitFor(() => !document.querySelector('#p1name.dirty, #p2name.dirty')) && (await cmds()).length === 1);
+
   // An older pasted Scoreboard Command that does not know setmany: nothing comes back.
-  await fresh(); await mock('/mock/oldcs?on=1');
+  await fresh('&legacy=1'); await mock('/mock/oldcs?on=1');
   await p.fill('#p1name', 'New Left');
   await p.fill('#p2name', 'New Right');
   await p.click('button[data-set="p1name"]');

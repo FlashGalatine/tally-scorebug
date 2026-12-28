@@ -145,7 +145,7 @@ function applyCommand(args) {
     case 'header': state.header = cap(val, TITLE_MAX); break;
     case 'subheader': state.subheader = cap(val, TITLE_MAX); break;
     case 'setmany': { // mirror of the C# SetMany(): apply every present field, bad flags skip
-      if (oldCs) return false; // an older pasted action: unknown command, no push
+      if (!supportsBatch) return false; // an older pasted action: unknown command, no push
       const a = extra || {};
       let any = false;
       for (let i = 1; i <= 4; i++) {
@@ -284,10 +284,16 @@ const http = createServer(async (req, res) => {
     res.end(JSON.stringify({ slowMs }));
     return;
   }
-  if (path === '/mock/oldcs') {
-    if (query.has('on')) oldCs = query.get('on') === '1';
+  if (path === '/mock/oldcs' || path === '/mock/capabilities') {
+    // Keep the original all-or-nothing switch for existing test clients.
+    if (path === '/mock/oldcs') {
+      if (query.has('on')) supportsBatch = sendsAck = query.get('on') !== '1';
+    } else {
+      if (query.has('setmany')) supportsBatch = query.get('setmany') === '1';
+      if (query.has('ack')) sendsAck = query.get('ack') === '1';
+    }
     res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ oldCs }));
+    res.end(JSON.stringify({ oldCs: !supportsBatch && !sendsAck, setmany: supportsBatch, ack: sendsAck }));
     return;
   }
   if (path === '/mock/error') {
@@ -379,7 +385,7 @@ wss.on('listening', () => console.log(`[mock] WS    ws://127.0.0.1:${WS_PORT}  (
 const ACTIONS = new Set(['Scoreboard Command', 'Scoreboard Push']);
 const BLEED_WINDOW_MS = 15;
 let argBleed = process.env.MOCK_ARG_BLEED === '1';
-let oldCs = false;                 // true: Scoreboard Command does not know `setmany`
+let supportsBatch = true, sendsAck = true;
 const missingActions = new Set();  // action names to answer "was not found" for
 const pendingByAction = new Map(); // name → [{ args }]
 const runLog = [];                 // [{ action, token, bled }] newest last
@@ -398,7 +404,7 @@ function runAction(name, args, bled, delayed) {
   if (name === 'Scoreboard Command' && throwCmd) {
     runLog.push({ action: name, token: resolveCommand(args).token, bled: !!bled });
     sendCustom({ type: 'scoreboard:error', message: 'Scoreboard Command: mock exception' });
-    if (args && args.rid != null && !oldCs) sendCustom({ type: 'scoreboard:ack', rid: String(args.rid), ok: false, message: 'Scoreboard Command: mock exception' });
+    if (args && args.rid != null && sendsAck) sendCustom({ type: 'scoreboard:ack', rid: String(args.rid), ok: false, message: 'Scoreboard Command: mock exception' });
     return;
   }
   if (name === 'Scoreboard Command') {
@@ -407,7 +413,7 @@ function runAction(name, args, bled, delayed) {
     const ok = applyCommand(args);
     if (ok) broadcast();
     // The answer the control panel waits for (an older pasted action sends none).
-    if (args && args.rid != null && !oldCs) {
+    if (args && args.rid != null && sendsAck) {
       const ack = customEvent({ type: 'scoreboard:ack', rid: String(args.rid), ok, message: ok ? '' : 'the mock rejected that command' });
       for (const ws of clients) { if (ws.subscribedCustom) { try { ws.send(ack); } catch {} } }
     }

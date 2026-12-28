@@ -59,9 +59,11 @@ The review found a current action pair on a dedicated blocking queue and an olde
 
 ### Sprint 11 · Reproduce the failures in the Tally test suite
 
+**Harness complete.** The [browser sequences](../tools/panel-sequences.mjs) reproduced the lost title on a fresh connection and after timeout, and early dispatch on a general error. The passing controls cover prior success, failed requests, newer edits, disconnects, timeouts and a second panel. Sprint 12 adds the failing assertions with their fixes.
+
 Extend [the browser suite](../verify-render.mjs) and [mock](../mock-sb-server.mjs) with deterministic control of queue replies, updates, errors, timeouts and acknowledgements. Assert the exact outgoing order, the submitted and displayed values, the unsaved marker and the visible reason. Test fresh, previously acknowledged, timed-out and reconnected clients. Repeat with a second client.
 
-The mock's `oldCs` switch currently disables both `setmany` and acknowledgements. The older bundled Command supports `setmany` but sends no acknowledgements. Model those capabilities independently and test both older combinations alongside the current action.
+The mock's `oldCs` switch disables both `setmany` and acknowledgements. The older bundled Command supports `setmany` but sends no acknowledgements. The new `/mock/capabilities` switches cover all four combinations.
 
 **Exit check.** Capture the failing sequences at `9bf706c` and keep the prior-success and failed-request controls green. Land the harness with passing controls. Carry the failing assertions into Sprint 12 with their fixes. Preserve real roster files and isolate every test socket.
 
