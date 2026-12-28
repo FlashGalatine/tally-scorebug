@@ -210,9 +210,9 @@ export async function panelSequence({ name, peer }) {
     return;
   }
   if (name.startsWith('roster-') || name.startsWith('opponent-')) {
-    // The fake clock owns setTimeout. A browser task drains the complete fetch/json chain.
+    // Use promise-only fixtures. Native Response bodies can finish streaming
+    // after the next paint. The HTTP integration suite exercises real bodies.
     const flush = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
-    await flush();
     const older = { platform: 'startgg', tournament: 'Old Cup', eventId: '80', players: [
       { name: 'Aster', id: '11', flag: '🇯🇵' }, { name: 'Birch', id: '22', flag: '🇨🇦' },
       { name: 'Cedar', id: '33', flag: '🇫🇷' },
@@ -220,7 +220,7 @@ export async function panelSequence({ name, peer }) {
     const newer = { platform: 'startgg', tournament: 'New Cup', eventId: '90',
       players: [{ name: 'Delta', id: '44', flag: '🇲🇽' }] };
     const calls = [];
-    const json = data => new Response(JSON.stringify(data));
+    const json = data => ({ status: 200, ok: true, json: async () => data });
     let read = () => json(older);
     window.fetch = async url => {
       if (url.endsWith('roster.json')) return read();
@@ -263,7 +263,8 @@ export async function panelSequence({ name, peer }) {
       box('rosterUrl').value = 'https://www.start.gg/tournament/new/event/cup';
       box('importRoster').click();
       await flush();
-      assert(box('rosterInfo').textContent.includes('New Cup'), 'Import did not complete');
+      assert(!box('importRoster').disabled && box('rosterInfo').textContent.includes('New Cup'),
+        'Import did not complete');
       finishRead();
       await flush();
       type('p1name', 'Delta');
@@ -275,8 +276,8 @@ export async function panelSequence({ name, peer }) {
     assert(!box('p1suggest').hidden, 'Expected a roster suggestion');
     read = () => {
       if (name === 'roster-offline') throw Error('offline');
-      if (name === 'roster-malformed') return new Response('{invalid');
-      return new Response('', { status: 404 });
+      if (name === 'roster-malformed') return { ok: true, json: async () => JSON.parse('{invalid') };
+      return { ok: false, status: 404 };
     };
     box('reloadRoster').click();
     await flush();
