@@ -33,6 +33,10 @@ Where this README says "Browser Source", use your app's equivalent (XSplit: *Web
 
 ## Quick start
 
+Use the [install and recovery check](docs/INSTALL-CHECK.md) for a first installation
+or an upgrade. It covers backups, the blocking queue, command permissions, an
+off-stream test board and restoration after a restart.
+
 First, get the code onto the machine that runs Streamer.bot — either
 
 ```
@@ -88,9 +92,10 @@ or click **<> Code → Download ZIP** on the repo page and extract it. The
    http://127.0.0.1:7474/tally-themes/primetime/panels/player2-strip-545x63.html    (545×63)
    ```
 
-5. **Drive it.** Create a chat command `!sb` (Commands tab), then — the step that's easy to
-   miss — open the `Scoreboard Command` action and **add the command as a Trigger** on it
-   (Triggers box → search the command's name). Then, in chat:
+5. **Drive it.** Create `!sb` in the Commands tab. Restrict it to **moderators**
+   and the **broadcaster** before enabling the trigger. Open `Scoreboard Command`
+   and **add the command as a Trigger** in the Triggers box. For an off-stream test
+   use the [control panel](#the-control-panel). These are the equivalent chat commands.
 
    ```
    !sb header SOLUTION TO SUNDAY      !sb p1name FGC | Vamp Fatale
@@ -98,12 +103,9 @@ or click **<> Code → Download ZIP** on the repo page and extract it. The
    !sb p1+                            !sb swap
    ```
 
-   **Restrict who can use the command.** `Scoreboard Command` does whatever the chat
-   command passes it and does not check who typed it. In the `!sb` command's own settings
-   (Commands tab), set its permissions so only **moderators** and the **broadcaster** can
-   use it. Anyone the command allows can put any text on the overlay
-   (`!sb p1name …`, `!sb header …`), reset the scores, or change the team count. The same
-   applies to every other chat command you point at this action.
+   Check the permissions on every chat command bound to this action. The action
+   relies on those permissions. Anyone allowed to invoke it can put text on the
+   overlay, reset scores or change the team count.
 
 A panel added mid-match paints immediately: on connect it asks Streamer.bot to re-broadcast
 current state (there is no "blank until the next update").
@@ -279,6 +281,9 @@ of three ways, no terminal required:
   [`actions/streamerbot-roster-helper.cs`](actions/streamerbot-roster-helper.cs) — edit
   `BUNDLE`, add **`System.dll`** in the C# editor's **References** tab (required — see the
   file header), Compile, and give it your SB's application-started trigger.
+  After a restart, wait for **Streamer.bot Started** and the Roster Helper log
+  entry before testing Import. The dock can connect before this trigger fires.
+  Check `GET /health` on the helper port for the selected version and API 2.
 - **Double-click** [`start-roster-helper.bat`](start-roster-helper.bat).
 - **Terminal:** `npm run roster` (alias for `node roster-helper.mjs`).
 

@@ -10,6 +10,30 @@ traceability.
 
 ## [Unreleased]
 
+### Fixed
+
+- Each Set sends only new edits. A queued title no longer writes a player
+  back after Swap or changes a hidden player. Esc cancels the current draft.
+- A change saved before a failed Push no longer reappears in a later Set.
+  The dock respects the action's name limit in either message order.
+- A new entrant or roster clears previous opponent suggestions while preserving
+  manual changes. Import takes priority over an older Reload. A failed read
+  clears stale suggestions, flags from opponent lookup and event IDs.
+
+Update the dock files and refresh the dock. The actions and helper from
+1.0.52 and 1.0.55 are unchanged. Kits must regenerate their copy of the dock.
+
+## [1.0.55] — 2026-12-28
+
+### Documentation
+
+- Added an [installation and recovery checklist](docs/INSTALL-CHECK.md) and
+  verified two off-stream upgrades, including helper startup, saved queues,
+  roster reloads, reconnects and restoration of the original board in OBS.
+- The Tally runtime matches 1.0.52. Existing 1.0.52 installations need no
+  new action code. If a kit supplies the dock or widget, refresh its generated
+  pages after updating the kit.
+
 ## [1.0.52] — 2026-12-28
 
 ### Fixed
