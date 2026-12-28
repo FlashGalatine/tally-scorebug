@@ -10,6 +10,8 @@ traceability.
 
 ## [Unreleased]
 
+## [1.0.50] — 2026-12-28
+
 ### Added
 
 - Independent batch and acknowledgement switches in the development mock, including
