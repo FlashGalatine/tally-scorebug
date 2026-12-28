@@ -46,6 +46,16 @@ Restore the original board, roster and source settings. Request one **Scoreboard
 
 If a check fails, stop the rollout. Preserve the error, then restore the matching pages, action code, references, queue assignments, triggers, helper configuration and roster together. Recompile changed actions, restart the correct helper, restore the saved variables and refresh the dock and widget. Confirm the original board, permissions and source placement before broadcasting.
 
+## Panel corrections after 1.0.55
+
+Install the [reviewed panel](https://github.com/FlashGalatine/tally-scorebug/commit/5b2f5e16b3184e82fa5195bc49b2b509c800c378) or the regenerated kit dock. Refresh the dock. The 1.0.52 and 1.0.55 action code and helper still match. The checks below used local test services and synthetic data. The off-stream installation record that follows covers the earlier files.
+
+- Set one name, swap the players, then immediately set the title. Check both names and confirm hidden cards retain their saved values when shrinking the team count.
+- Simulate a failed Push after saving a title. After recovery, change the title from a second controller. Setting the subtitle must preserve that newer title.
+- Check a roster name that exceeds the action's limit. The saved and displayed names must agree even when the update precedes the acknowledgement.
+- Change entrants while an opponent lookup is running. Only a current suggestion or a manual edit should appear in the next Set.
+- Complete an import while an older roster read is pending. Verify the new event ID survives. A failed read must clear suggestions and disable lookup until a successful Reload.
+
 ## Verification record for 1.0.52
 
 On 28 December 2026 a fresh archive of [1.0.52](https://github.com/FlashGalatine/tally-scorebug/commit/0192cfab5927b2d112177dcab160c033b91894da) passed 120 protocol checks, 49 roster tests, 3 compiled C# groups with a Streamer.bot test double and 131 browser checks on Windows. Dependencies were installed from the local cache.

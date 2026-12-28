@@ -410,14 +410,10 @@ async function main() {
     check('/tally-shared/control.html 200 + wired to Scoreboard Command', ctrlRes.status === 200 && ctrlBody.includes('Scoreboard Command'));
     check('control.html loads nations.js + has flag inputs', ctrlBody.includes('nations.js') && ctrlBody.includes('p1flag'));
     check('control.html has teams selector + P3/P4 cards', ctrlBody.includes('data-teams') && ctrlBody.includes('card-p3') && ctrlBody.includes('card-p4'));
-    // Both halves of the one-DoAction name+flag fix must exist, or a Set silently
-    // half-applies: the panel sends the companion arg, the C# has to read it.
+    // The render suite checks actual one-action payloads for both forms after
+    // queue edits (companion-after-discard and batch-after-discard).
     const cmdSrc = await readFile(resolve(__dirname, 'actions', 'scoreboard-command.cs'), 'utf8');
-    check('control.html sends the flag as a companion arg (not a 2nd DoAction)', /send\(setCmd,\s*vals\[setCmd\],\s*\{\s*flag:/.test(ctrlBody));
     check('scoreboard-command.cs reads the companion `flag` arg', /Arg\("flag"/.test(cmdSrc));
-    // The batched-Set halves: the panel tracks dirty fields + sends `setmany`,
-    // and the C# dispatches it — missing either side half-applies a multi-edit.
-    check('control.html tracks dirty fields + batches via setmany', /dirty\[f\]/.test(ctrlBody) && /send\('setmany'/.test(ctrlBody));
     check('scoreboard-command.cs dispatches setmany', /case "setmany"/.test(cmdSrc) && /"setmany",/.test(cmdSrc));
     const natRes = await fetch(`${BASE}/tally-shared/nations.js`);
     check('/tally-shared/nations.js 200 javascript', natRes.status === 200 && (natRes.headers.get('content-type') || '').includes('javascript'));

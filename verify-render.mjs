@@ -843,6 +843,36 @@ async function verifySendQueue(browser) {
     stSlow.header === 'Slow Title' && stSlow.p1score === 2 && await waitFor(() => !document.getElementById('header').classList.contains('dirty')), JSON.stringify({ h: stSlow.header, p1: stSlow.p1score }));
   await mock('/mock/slow?ms=0');
 
+  await fresh();
+  await p.evaluate(() => {
+    const apply = (id, value) => {
+      const field = document.getElementById(id);
+      field.value = value;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-set="' + id + '"]').click();
+    };
+    apply('p1name', 'Iris');
+    document.querySelector('[data-cmd="swap"]').click();
+    apply('header', 'Round 2');
+  });
+  const swapped = await mockUntil(st => st.header === 'Round 2');
+  check('a title queued after Swap leaves both saved players on their new sides',
+    swapped.header === 'Round 2' && swapped.p1name === 'Right' && swapped.p2name === 'Iris',
+    JSON.stringify(await cmds()));
+
+  await fresh('&legacy=1');
+  await mock('/mock/capabilities?setmany=1&ack=0');
+  await p.evaluate(() => {
+    const field = document.getElementById('p1name');
+    field.value = 'A'.repeat(63) + '🎮XYZ';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('[data-set="p1name"]').click();
+  });
+  check('legacy matching accepts the saved name at a surrogate boundary',
+    await waitFor(() => document.getElementById('p1name').value === 'A'.repeat(63) &&
+      !document.querySelector('#p1name.dirty')) && !await notice(), await notice());
+  await mock('/mock/oldcs?on=0');
+
   check('send-queue flow raises no browser script errors', errors.length === 0, errors.join('; '));
   await p.close();
 }

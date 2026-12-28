@@ -167,7 +167,8 @@
   var ws = null, id = 0, delay = 1500, syncId = null;
   var rosterPlayers = new Map(); // name → flag emoji | null
   var rosterEntries = new Map(), roster = null, currentTeams = 2;
-  var opponentVersion = 0, opponentPending = null;
+  var rosterVersion = 0, closeSuggestions = [];
+  var opponentVersion = 0, opponentPending = null, opponentEdits = {};
   var manualEdits = {}; // protect unsaved operator edits from opponent autofill
   // Text fields with edits the user hasn't Set yet. Broadcasts skip dirty inputs
   // (so setting Player 1 no longer snaps a typed-but-unset Player 2 back to its
@@ -188,6 +189,15 @@
     var el = document.getElementById(f);
     if (el) el.value = (live[f] == null ? '' : live[f]);
     if (/^p[1-4]flag$/.test(f)) updatePreview(f.slice(0, 2));
+  }
+  function discard(f, edit) {
+    // Esc only cancels the visible draft. A hidden card drops every queued edit.
+    sendQueue.forEach(function (job) {
+      if (!job.fields || (edit !== undefined && job.edits[f] !== edit)) return;
+      delete job.fields[f];
+      delete job.edits[f];
+    });
+    revert(f);
   }
 
   function $(id) { return document.getElementById(id); }
@@ -235,19 +245,22 @@
       ? inDefault.join(' and ') + (inDefault.length > 1 ? ' are' : ' is') + ' in Streamer.bot\u2019s Default queue, where two commands that arrive together can run with one command\u2019s arguments. Put both Scoreboard actions in one blocking queue (README, setup step 3).'
       : '';
   }
-  // Returns false when nothing was sent. `fields` (Set clicks only) maps each field
-  // id to the raw text that was in its box, so the edit can be settled afterwards.
-  function send(command, value, extra, fields) {
+  // A draft can still be yellow while a previous Set owns that exact revision.
+  // Never include it again as a side effect of a second Set.
+  function pendingEdit(f) {
+    function owns(job) { return job && job.edits[f] === dirty[f]; }
+    return dirty[f] && (owns(inFlight) || sendQueue.some(owns));
+  }
+  function send(command, value, fields) {
     if (!ws || ws.readyState !== 1) { note('Not connected to Streamer.bot \u2014 that was not sent.', 'err'); return false; }
     var args = { command: command };
     if (value !== undefined) args.value = value;
-    if (extra) for (var k in extra) args[k] = extra[k];
     var edits = {};
     if (fields) {
       Object.keys(fields).forEach(function (f) { edits[f] = dirty[f]; });
       // Deduplicate a double click, but allow a new edit with the same value.
       var last = sendQueue[sendQueue.length - 1] || inFlight;
-      if (last && last.fields && JSON.stringify(last.args) === JSON.stringify(args) &&
+      if (last && last.fields && JSON.stringify(last.fields) === JSON.stringify(fields) &&
           JSON.stringify(last.edits) === JSON.stringify(edits)) return true;
     }
     if (!stickyNote && !inFlight) note('');
@@ -257,7 +270,13 @@
   }
   function pump() {
     if (inFlight || !sendQueue.length || !ws || ws.readyState !== 1) return;
-    var job = sendQueue.shift();
+    // Build the wire format from the remaining fields only. A discarded draft
+    // may turn a batch into a single Set, or leave nothing to send at all.
+    var job;
+    do { job = sendQueue.shift(); }
+    while (job && job.fields && !Object.keys(job.fields).length);
+    if (!job) return;
+    if (job.fields) job.args = setArgs(job.args.command, job.fields);
     job.id = String(++id);
     job.rid = SESSION + '-' + job.id;
     job.replied = false;
@@ -270,7 +289,13 @@
     job.timer = setTimeout(function () { finish(job, 'timeout'); }, FAILSAFE_MS);
   }
   function submitted(job, f) {
-    return /flag$/.test(f) ? window.Nations.resolveFlag(job.fields[f]) : job.fields[f].trim();
+    if (/flag$/.test(f)) return window.Nations.resolveFlag(job.fields[f]);
+    // Roster picks bypass maxlength. Match Scoreboard Command's Cap without
+    // changing the original entrant name used for the roster lookup.
+    var text = job.fields[f].trim(), limit = /name$/.test(f) ? 64 : 80;
+    if (text.length <= limit) return text;
+    if (/[\uD800-\uDBFF]/.test(text.charAt(limit - 1))) limit--;
+    return text.slice(0, limit);
   }
   function legacyMatch(job, board) {
     if (!job.replied) return false;
@@ -302,7 +327,9 @@
     if (inFlight !== job) return;
     clearTimeout(job.timer);
     inFlight = null;
-    if (how === 'ok') {
+    if (how === 'ok' || how === 'stored') {
+      // An acknowledgement can precede the update that hides these cards.
+      if (job.args.command === 'teams') discardHidden(Number(job.args.value));
       // Push may arrive after the ack. Never restore the pre-command board
       // over the submitted value. The next update refreshes clean fields.
       if (job.fields) Object.keys(job.fields).forEach(function (f) {
@@ -312,14 +339,15 @@
         $(f).value = job.echoed[f] ? live[f] : submitted(job, f);
         if (/^p[1-4]flag$/.test(f)) updatePreview(f.slice(0, 2));
       });
-    } else if (how === 'stored') {
+    }
+    if (how === 'stored') {
       note('Change stored, but Scoreboard Push failed. Check the score before sending again. ' + (detail || ''), 'err', true);
       requestState('stored-change');
     } else if (how === 'error') {
       detail = String(detail || 'the command failed').trim();
       if (!/[.!?]$/.test(detail)) detail += '.';
       note('Streamer.bot: ' + detail + (job.fields ? ' Your edits are kept.' : ''), 'err', !!job.fields);
-    } else {
+    } else if (how === 'timeout') {
       note('No confirmation for \u201c' + job.args.command + '\u201d. Check the board and Streamer.bot logs. ' +
         'For an older Scoreboard Command, re-paste actions/scoreboard-command.cs.' +
         (job.fields ? ' Your edits are kept.' : '') +
@@ -344,6 +372,10 @@
     var f = window.Nations.resolveFlag(raw);
     $(which + 'flagprev').textContent = f === null ? '?' : (f === '' ? '—' : f);
   }
+  function discardHidden(teams) {
+    if (teams < 3) { discard('p3name'); discard('p3flag'); }
+    if (teams < 4) { discard('p4name'); discard('p4flag'); }
+  }
   function onState(d) {
     if (!d) return;
     lastBoard = d;
@@ -360,13 +392,12 @@
     var teams = d.teams || 2;
     if (teams !== currentTeams) {
       currentTeams = teams;
-      cancelOpponent(); updateOpponentOption();
+      resetOpponent(); updateOpponentOption();
     }
     $('card-p3').classList.toggle('hide', teams < 3);
     $('card-p4').classList.toggle('hide', teams < 4);
     // A hidden card must not keep unsent edits that a later Set would send unseen.
-    if (teams < 3) { revert('p3name'); revert('p3flag'); }
-    if (teams < 4) { revert('p4name'); revert('p4flag'); }
+    discardHidden(teams);
     var btns = document.querySelectorAll('button[data-teams]');
     for (var b = 0; b < btns.length; b++) btns[b].classList.toggle('on', Number(btns[b].dataset.teams) === teams);
     reflect('header', d.header); reflect('subheader', d.subheader);
@@ -383,11 +414,14 @@
   // a click picks; Esc/blur close. A pick writes the value and dispatches `input`,
   // so the flag autofill + dirty tracking below run exactly as for typed text.
   function applyRoster(j) {
-    cancelOpponent();
-    roster = j;
+    resetOpponent();
+    closeSuggestions.forEach(function (close) { close(); });
     var players = (j && Array.isArray(j.players)) ? j.players
       : (j && Array.isArray(j.names)) ? j.names.map(function (n) { return { name: n, flag: null }; })
       : [];
+    if (players.some(function (p) { return !p || typeof p.name !== 'string'; }))
+      throw new Error('Invalid roster entry');
+    roster = players.length ? j : null;
     rosterPlayers = new Map();
     players.forEach(function (p) { if (!rosterPlayers.has(p.name)) rosterPlayers.set(p.name, p.flag || null); });
     rosterEntries = new Map();
@@ -403,11 +437,17 @@
       : 'roster: none (import a tournament URL above)';
   }
   function loadRoster() {
-    cancelOpponent();
+    if ($('importRoster').disabled) return;
+    resetOpponent();
+    var version = ++rosterVersion;
     fetch('roster.json', { cache: 'no-store' })
       .then(function (r) { return r.ok ? r.json() : null; })
-      .then(applyRoster)
-      .catch(function () { $('rosterInfo').textContent = 'roster: none'; });
+      .then(function (j) { if (version === rosterVersion) applyRoster(j); })
+      .catch(function () {
+        if (version !== rosterVersion) return;
+        applyRoster(null);
+        $('rosterInfo').textContent = 'roster: none (read failed, check the file and Reload)';
+      });
   }
   // The helper contract this panel needs (roster-helper.mjs API_LEVEL): POST /import.
   var HELPER_API = 2;
@@ -428,13 +468,15 @@
       .then(function (v) { clearTimeout(t); return v; });
   }
   function importRoster() {
+    var btn = $('importRoster');
+    if (btn.disabled) return; // Enter in the URL box also starts an import.
     var url = $('rosterUrl').value.trim();
     if (!url) { $('rosterInfo').textContent = 'paste a tournament URL first'; return; }
-    cancelOpponent();
-    var btn = $('importRoster');
-    btn.disabled = true;
+    resetOpponent();
+    ++rosterVersion; // An earlier startup read or Reload can no longer win.
+    btn.disabled = $('reloadRoster').disabled = true;
     $('rosterInfo').textContent = 'importing…';
-    var done = function () { btn.disabled = false; };
+    var done = function () { btn.disabled = $('reloadRoster').disabled = false; };
     helperProblem().then(function (problem) {
       if (problem) { $('rosterInfo').textContent = problem; return; }
       var c = new AbortController();
@@ -459,6 +501,18 @@
       $('opponentInfo').textContent = 'Opponent lookup canceled. Select a player again to look up their opponent.';
     }
     opponentPending = null;
+  }
+  // Invalidate the suggestion when its entrant or event changes. A manual edit
+  // gets a new revision, and fields already sent belong to their own Set.
+  function discardSuggestion() {
+    Object.keys(opponentEdits).forEach(function (f) {
+      if (dirty[f] === opponentEdits[f] && !pendingEdit(f)) revert(f);
+    });
+    opponentEdits = {};
+  }
+  function resetOpponent() {
+    cancelOpponent();
+    discardSuggestion();
   }
   function updateOpponentOption() {
     var supported = roster && roster.platform === 'startgg' && roster.eventId;
@@ -508,6 +562,8 @@
         $(other + 'name').value = j.opponent.name;
         $(other + 'flag').value = j.opponent.flag || '';
         setDirty(other + 'name', true); setDirty(other + 'flag', true);
+        opponentEdits[other + 'name'] = dirty[other + 'name'];
+        opponentEdits[other + 'flag'] = dirty[other + 'flag'];
         updatePreview(other);
         $('opponentInfo').textContent = 'Opponent filled: ' + j.opponent.name +
           (j.set && j.set.round ? ' · ' + j.set.round : '') + '. Review, then Set.';
@@ -520,7 +576,7 @@
         if (version === opponentVersion) opponentPending = null;
       });
   }
-  $('autoOpponent').addEventListener('change', function () { cancelOpponent(); updateOpponentOption(); });
+  $('autoOpponent').addEventListener('change', function () { resetOpponent(); updateOpponentOption(); });
   var MAX_SUGGEST = 200; // Evo-sized brackets: render the first 200, say how many more
   function fold(s) { return String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
   function wireTypeahead(which) {
@@ -530,6 +586,7 @@
       list.hidden = true; list.textContent = ''; items = []; active = -1;
       input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant');
     }
+    closeSuggestions.push(close);
     function setActive(i) {
       var lis = list.querySelectorAll('li[role="option"]');
       if (active >= 0 && lis[active]) { lis[active].classList.remove('active'); lis[active].setAttribute('aria-selected', 'false'); }
@@ -617,6 +674,7 @@
   // clears the box: leaving it alone sent the previous player's flag with the new name.
   function wireAutofill(which) {
     $(which + 'name').addEventListener('input', function (e) {
+      if (which === 'p1' || which === 'p2') discardSuggestion();
       if (rosterPlayers.has(e.target.value)) {
         var flag = rosterPlayers.get(e.target.value) || '';
         if ($(which + 'flag').value !== flag) { $(which + 'flag').value = flag; setDirty(which + 'flag', true); }
@@ -625,17 +683,17 @@
       lookupOpponent(which);
     });
   }
-  ['p1', 'p2', 'p3', 'p4'].forEach(function (which) {
-    wireTypeahead(which);
-    wireAutofill(which);
-    $(which + 'flag').addEventListener('input', function () { updatePreview(which); });
-  });
-  // Any user edit marks the field dirty until it's Set (see the `dirty` note above).
+  // Record manual edits before autofill decides which suggested values to discard.
   TEXT_FIELDS.forEach(function (f) {
     $(f).addEventListener('input', function () {
       setDirty(f, true);
       if (/^p[1-4](name|flag)$/.test(f)) manualEdits[f] = true;
     });
+  });
+  ['p1', 'p2', 'p3', 'p4'].forEach(function (which) {
+    wireTypeahead(which);
+    wireAutofill(which);
+    $(which + 'flag').addEventListener('input', function () { updatePreview(which); });
   });
 
   // ── Streamer.bot connection ──────────────────────────────────────────────────
@@ -704,45 +762,45 @@
   // DoActions, whose overlapping runs mix arguments: both invocations ran as `p<N>flag`, the
   // name was never written, and the next broadcast snapped the input back to the
   // old name.
-  // A Set click flushes the clicked field PLUS every other dirty text field, all in
+  // A Set click flushes the clicked field plus every draft still awaiting Set, all in
   // one DoAction (never a burst — see send()). One dirty field → the same single
   // command chat uses; a name + its own flag → the companion-`flag` form (works
   // against the older C# too); anything more → `setmany`, one sibling arg per
   // field, so "edit Player 1 and Player 2, click Set once" applies both.
   // A name Set carries the flag box ONLY when the flag box is dirty (typed, or filled
   // by a roster pick). An untouched flag box is not sent, so the flag on stream stays.
+  function setArgs(setCmd, raw) {
+    var fields = Object.keys(raw), vals = {};
+    fields.forEach(function (f) {
+      vals[f] = /flag$/.test(f) ? window.Nations.resolveFlag(raw[f]) : raw[f];
+    });
+    if (fields.length === 1) return { command: fields[0], value: vals[fields[0]] };
+    var companion = setCmd.slice(0, 2) + 'flag';
+    if (fields.length === 2 && /^p[1-4]name$/.test(setCmd) && setCmd in vals && companion in vals)
+      return { command: setCmd, value: vals[setCmd], flag: vals[companion] };
+    return Object.assign({ command: 'setmany' }, vals);
+  }
   function doSet(setCmd, srcId) {
     // A disconnected click cannot apply edits; keep their dirty/manual protection.
     if (!ws || ws.readyState !== 1) { note('Not connected to Streamer.bot \u2014 that was not sent.', 'err'); return; }
     cancelOpponent();
-    var companion = /^p[1-4]name$/.test(setCmd) ? setCmd.slice(0, 2) + 'flag' : null;
-    var vals = {}, raw = {}, unknown = [];
-    // The clicked field always sends, edited or not. It is NOT marked as an unsent
-    // edit for that: if the command is lost, an untouched box must go on following
-    // the scoreboard instead of holding (and later re-sending) an old value.
+    var raw = {}, unknown = [];
+    // A clean clicked field can be sent without marking it dirty. If the command
+    // is lost, that untouched box still follows the scoreboard.
     TEXT_FIELDS.filter(function (f) { return dirty[f] || f === srcId; }).forEach(function (f) {
+      if (pendingEdit(f)) return;
       var v = $(f).value;
       if (/flag$/.test(f)) {
         // A nation the table does not know is held back, stays marked, and is named
         // in the notice. Sending it would only earn a warning in the SB log.
         var r = window.Nations.resolveFlag(v);
         if (r === null) { unknown.push('Player ' + f.charAt(1) + ' (\u201c' + v.trim() + '\u201d)'); return; }
-        raw[f] = v; v = r;
-      } else raw[f] = v;
-      vals[f] = v;
+      }
+      raw[f] = v;
     });
     if (unknown.length) note('Unknown nation for ' + unknown.join(', ') + ' \u2014 not sent. Use an ISO code (jp), a country name, a flag emoji, or none.', 'err', true);
     else if (stickyNote) note('');
-    var fields = Object.keys(vals);
-    if (!fields.length) return;
-    // Dirty flags are NOT cleared here. They clear when the command is seen to have
-    // run (finish), so a lost or rejected command leaves the edits in place.
-    if (fields.length === 1) { send(fields[0], vals[fields[0]], null, raw); return; }
-    if (fields.length === 2 && companion && fields.indexOf(companion) >= 0 && fields.indexOf(setCmd) >= 0) {
-      send(setCmd, vals[setCmd], { flag: vals[companion] }, raw);
-      return;
-    }
-    send('setmany', undefined, vals, raw);
+    if (Object.keys(raw).length) send(setCmd, undefined, raw);
   }
   document.addEventListener('click', function (e) {
     var b = e.target.closest('button'); if (!b) return;
@@ -751,15 +809,17 @@
     if (b.dataset.teams) {
       // Only assume the new team count once the click has actually been sent.
       if (!send('teams', b.dataset.teams)) return;
-      cancelOpponent(); currentTeams = Number(b.dataset.teams); updateOpponentOption();
+      resetOpponent(); currentTeams = Number(b.dataset.teams); updateOpponentOption();
       return;
     }
-    if (b.dataset.cmd) { if (b.dataset.cmd === 'swap') cancelOpponent(); send(b.dataset.cmd); }
+    if (b.dataset.cmd) { if (b.dataset.cmd === 'swap') resetOpponent(); send(b.dataset.cmd); }
     else if (b.dataset.set) doSet(b.dataset.set, b.dataset.src);
   });
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' && !e.defaultPrevented && e.target.tagName === 'INPUT' && dirty[e.target.id]) {
-      cancelOpponent(); revert(e.target.id); return;
+      cancelOpponent();
+      if (/^p[12]name$/.test(e.target.id)) discardSuggestion();
+      discard(e.target.id, dirty[e.target.id]); return;
     }
     // A held key must not repeat the action: Enter in a box would re-send the Set
     // every 30 ms, and Enter on a focused +/− button would stream score changes.

@@ -69,7 +69,7 @@ The mock's `oldCs` switch disables both `setmany` and acknowledgements. The olde
 
 ### Sprint 12 · Match replies to commands (TAL-05, TAL-22)
 
-**Implemented.** The default panel waits for a matching command ID. Only explicit `legacy=1` permits a queue receipt followed by matching board values. A negative acknowledgement with `stored: true` triggers one Push for readback. The panel also recognizes the 1.0.36 stored-change diagnostic. Re-paste and compile Command and refresh the dock. Push is unchanged.
+**Implemented.** The pre-merge review added regression checks for queued edits across swaps and team changes, stored fields after a failed Push and long names in either message order. The default panel waits for a matching command ID. Only explicit `legacy=1` permits a queue receipt followed by matching board values. A negative acknowledgement with `stored: true` triggers one Push for readback. The panel also recognizes the 1.0.36 stored-change diagnostic. Re-paste and compile Command and refresh the dock. Push is unchanged.
 
 - Treat a successful queue reply as receipt only. A failed request for the matching `id` can fail immediately. For modern actions, only the matching `scoreboard:ack` can confirm execution. An unrelated update can refresh other fields. A general error can be visible without ending a pending Set.
 - Establish legacy compatibility explicitly. Use an explicit compatibility setting or a positive capability signal. A fresh socket, a timeout or another panel's reply cannot identify an older action. Keep pre-acknowledgement installations usable for the transition, test them with and without `setmany`, and show how to upgrade when a result cannot be confirmed.
@@ -80,7 +80,7 @@ The mock's `oldCs` switch disables both `setmany` and acknowledgements. The olde
 
 ### Sprint 13 · Sync the NFC StreamKit scorebug (TAL-23)
 
-**Verified in StreamKit.** The kit pins the 1.0.52 runtime. The generated dock passed the command sequences and the 1920 × 64 widget passed both HUD fixtures. The existing `scripts/test-scorebug.mjs` suite passed 30/30 with its older bundle. In a disposable copy, replacing the three shared files with 1.0.36 and regenerating the dock produced 29/30. The mock accepted the first score request but never sent a command acknowledgement. The test checked for the next name Set before the panel's timeout expired. Adding a matching success acknowledgement to the mock alone restored 30/30. This experiment does not resolve TAL-05 or TAL-22.
+**Verified in StreamKit.** The kit originally pinned 1.0.52 and now uses [the reviewed panel and its browser cases](https://github.com/FlashGalatine/tally-scorebug/commit/5b2f5e16b3184e82fa5195bc49b2b509c800c378). The generated dock passed the command sequences and the 1920 × 64 widget passed both HUD fixtures. The existing `scripts/test-scorebug.mjs` suite passed 30/30 with its older bundle. In a disposable copy, replacing the three shared files with 1.0.36 and regenerating the dock produced 29/30. The mock accepted the first score request but never sent a command acknowledgement. The test checked for the next name Set before the panel's timeout expired. Adding a matching success acknowledgement to the mock alone restored 30/30. This experiment does not resolve TAL-05 or TAL-22.
 
 1. Teach the downstream mock the queue, state and acknowledgement sequence, including refusals. Wait for observable events. Run the Sprint 11 cases against the generated page.
 2. Pin one reviewed Tally revision. Sync `control.html`, `nations.js`, `panel-core.js`, both scoreboard actions and the optional Roster Helper launcher to it. Preserve the license. Regenerate `scorebug-control.html` with `scripts/gen-kit.mjs`. Verify the generated output and file hashes from a clean export.
@@ -90,7 +90,7 @@ The mock's `oldCs` switch disables both `setmany` and acknowledgements. The olde
 
 ### Sprint 14 · Restore rosters after reload (TAL-24)
 
-**Verified in StreamKit.** The HTTP dock now reads the helper's `/tally-shared/roster.json` mapping. The two-player fixture survived Reload and reopening in OBS. Keep the upstream page's default relative path working. Use the existing permitted HTTP origin for imports, check helper compatibility, and exercise POST import, autocomplete, flags, opponent selection, Reload and a full dock reopen. Test the local-file widget and document what a local-file dock supports. Keep generated assets free of operator rosters and credentials.
+**Verified in StreamKit.** The follow-up browser cases cover replacing a staged opponent, an older Reload finishing after an import, and failed roster reads. The HTTP dock reads the helper's `/tally-shared/roster.json` mapping. The two-player fixture survived Reload and reopening in OBS. Keep the upstream page's default relative path working. Use the existing permitted HTTP origin for imports, check helper compatibility, and exercise POST import, autocomplete, flags, opponent selection, Reload and a full dock reopen. Test the local-file widget and document what a local-file dock supports. Keep generated assets free of operator rosters and credentials.
 
 **Exit check.** A two-player import survives Reload and reopening over HTTP without reimporting. A missing or outdated helper shows an actionable message and preserves manual scoring. Rebuilding the kit retains the path fix. Run the kit suites again.
 
@@ -117,7 +117,7 @@ Treat the checkout, generated pages, saved actions and running applications as s
 
 These are the existing suites. The focused failures above were reproduced separately with synthetic messages and roster data. No on-air incident is inferred. Run all four commands for Tally changes using the [test setup](../README.md#try-it-without-streamerbot). Record any skips and require a Windows run for the C# check.
 
-Keep one PR per implementation sprint in the repository that owns the change. Stack dependent work in order and merge with merge commits after review. Keep the existing tagged release process for Tally releases. The Sprint 15 Tally release adds verification guidance and package metadata. Its runtime matches 1.0.52.
+Keep one PR per implementation sprint in the repository that owns the change. Stack dependent work in order and merge with merge commits after review. Keep the existing tagged release process for Tally releases. The tagged Sprint 15 release (1.0.55) adds verification guidance and package metadata. Its runtime matches 1.0.52. The panel fixes after that tag are listed in the [installation checklist](INSTALL-CHECK.md#panel-corrections-after-1055).
 
 [pr2]: https://github.com/FlashGalatine/tally-scorebug/pull/2
 [pr3]: https://github.com/FlashGalatine/tally-scorebug/pull/3
